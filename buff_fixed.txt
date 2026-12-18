@@ -156,7 +156,7 @@ end
 
 loadConfig()
 
-local RUKIA_NAMES = {"rukia_bankai", "rukia_bankai:shiny"}
+local RUKIA_NAMES = {"rukia_bankai", "rukia_bankai:shiny","rukia_bankai_halloween"}
 local RUKIA_REQUIRED = 3
 local RUKIA_DURATION = 19.8
 local isRukiaRunning = config.Rukia
