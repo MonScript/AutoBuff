@@ -156,7 +156,7 @@ end
 
 loadConfig()
 
-local RUKIA_NAMES = {"rukia_bankai", "rukia_bankai:shiny","rukia_bankai_halloween"}
+local RUKIA_NAMES = {"rukia_bankai", "rukia_bankai:shiny", "rukia_bankai_halloween", "rukia_bankai_evolved"}
 local RUKIA_REQUIRED = 3
 local RUKIA_DURATION = 19.8
 local isRukiaRunning = config.Rukia
@@ -216,6 +216,19 @@ local endpoints = ReplicatedStorage:WaitForChild("endpoints", 10)
 local clientToServer = endpoints and endpoints:WaitForChild("client_to_server", 10)
 local useActiveRemote = clientToServer and clientToServer:WaitForChild("use_active_attack", 10)
 
+local function resolveActiveRemote()
+    if useActiveRemote and useActiveRemote.Parent then
+        return useActiveRemote
+    end
+    local ep = ReplicatedStorage:FindFirstChild("endpoints")
+    local c2s = ep and ep:FindFirstChild("client_to_server")
+    local rem = c2s and c2s:FindFirstChild("use_active_attack")
+    if rem then
+        useActiveRemote = rem
+    end
+    return useActiveRemote
+end
+
 local currentActiveRukia = nil
 local rukiaActiveUntil = 0
 
@@ -237,16 +250,34 @@ local currentActiveLeafa = 0
 local leafaStepRemain = 0
 local leafaThread = nil
 
+local lastCastFailLog = 0
 local function castSkill(unitInstance)
-    if not (useActiveRemote and unitInstance and unitInstance.Parent) then
+    local rem = resolveActiveRemote()
+    if not (rem and unitInstance and unitInstance.Parent) then
         return false
     end
 
     local ok, result = pcall(function()
-        return useActiveRemote:InvokeServer(unitInstance)
+        return rem:InvokeServer(unitInstance, false, 1)
     end)
 
-    return ok and result ~= false
+    if ok and result ~= false then
+        return true
+    end
+
+    local okFallback, resFallback = pcall(function()
+        return rem:InvokeServer(unitInstance)
+    end)
+
+    if okFallback and resFallback ~= false then
+        return true
+    end
+
+    if os.clock() - lastCastFailLog > 2 then
+        lastCastFailLog = os.clock()
+        warn("[MonSkillHub] castSkill failed for:", unitInstance.Name, "| err:", tostring(ok and resFallback or result))
+    end
+    return false
 end
 
 local function getUnitPosition(unit)
@@ -3097,7 +3128,7 @@ trackThread(function()
                             rukiaActiveUntil = 0
                             rukiaUI.countdownLabel.Text = "Cooldown: Ready"
                             rukiaUI.stateLabel.Text = "Skill request failed; retrying"
-                            task.wait(0.5)
+                            task.wait(0.6)
                         end
                     end
                 end
@@ -3145,15 +3176,24 @@ trackThread(function()
                     if #readyUnits > 0 then
                         local targetUnit = readyUnits[1]
                         hakariUI.stateLabel.Text = "Firing Jackpot..."
+                        local anyCast = false
                         for _ = 1, 8 do
-                            castSkill(targetUnit)
+                            if castSkill(targetUnit) then
+                                anyCast = true
+                            end
                             task.wait(0.05)
                             if getHakariEnergy(targetUnit) < 98 then break end
                         end
-                        currentActiveHakari = targetUnit
-                        hakariActiveUntil = os.clock() + HAKARI_DURATION
-                        hakariUI.countdownLabel.Text = string.format("Jackpot: %.1fs left", HAKARI_DURATION)
-                        hakariUI.stateLabel.Text = "Triggered 1 Unit!"
+                        if anyCast then
+                            currentActiveHakari = targetUnit
+                            hakariActiveUntil = os.clock() + HAKARI_DURATION
+                            hakariUI.countdownLabel.Text = string.format("Jackpot: %.1fs left", HAKARI_DURATION)
+                            hakariUI.stateLabel.Text = "Triggered 1 Unit!"
+                        else
+                            hakariUI.countdownLabel.Text = "Cooldown: Ready"
+                            hakariUI.stateLabel.Text = "Skill request failed; retrying"
+                            task.wait(0.6)
+                        end
                     else
                         hakariUI.countdownLabel.Text = "Cooldown: Ready"
                         hakariUI.stateLabel.Text = string.format("Charging: Max %d%%", maxEnergy)
@@ -3183,7 +3223,13 @@ local function executeErwinStep(stepIndex)
     end
 
     currentActiveErwin = stepIndex
-    castSkill(targetUnit)
+    if not castSkill(targetUnit) then
+        erwinStepRemain = 0
+        erwinUI.countdownLabel.Text = "Retry Erwin #" .. tostring(stepIndex)
+        erwinUI.stateLabel.Text = "Skill request failed; retrying"
+        task.wait(0.6)
+        return false
+    end
 
     if stepIndex == 1 then
         erwinUI.stateLabel.Text = "Unit #1 buffs units 2, 3, and 4"
@@ -3266,7 +3312,13 @@ local function executeWendyStep(stepIndex)
     end
 
     currentActiveWendy = stepIndex
-    castSkill(targetUnit)
+    if not castSkill(targetUnit) then
+        wendyStepRemain = 0
+        wendyUI.countdownLabel.Text = "Retry Wendy #" .. tostring(stepIndex)
+        wendyUI.stateLabel.Text = "Skill request failed; retrying"
+        task.wait(0.6)
+        return false
+    end
 
     if stepIndex == 1 then
         wendyUI.stateLabel.Text = "Unit #1 buffs units 2, 3, and 4"
@@ -3349,7 +3401,13 @@ local function executeLeafaStep(stepIndex)
     end
 
     currentActiveLeafa = stepIndex
-    castSkill(targetUnit)
+    if not castSkill(targetUnit) then
+        leafaStepRemain = 0
+        leafaUI.countdownLabel.Text = "Retry Leafa #" .. tostring(stepIndex)
+        leafaUI.stateLabel.Text = "Skill request failed; retrying"
+        task.wait(0.6)
+        return false
+    end
 
     if stepIndex == 1 then
         leafaUI.stateLabel.Text = "Unit #1 buffs units 2, 3, and 4"
